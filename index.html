@@ -680,8 +680,6 @@ function candFitness(cand){
     return a.startDate && daysBetween(a.startDate, todayISO())<=365 && daysBetween(a.startDate, todayISO())>=0;
   }).length;
   if(recentCount>0){ reasons.push({lv:"warn",txt:"최근 1년 내 다른 건 추천 "+recentCount+"회"}); bump("warn"); }
-  var activeCnt = apptsOfCand(cand.id).filter(function(a){return apptEffectiveStatus(a)==="active";}).length;
-  if(activeCnt>=2){ reasons.push({lv:"warn",txt:"동시에 "+activeCnt+"개 법인 이사 활동 중 — 겸직 여부 확인 필요"}); bump("warn"); }
   var maxTerm = 0;
   apptsOfCand(cand.id).forEach(function(a){ if((a.termNumber||1)>maxTerm) maxTerm = a.termNumber||1; });
   if(maxTerm>=2){ reasons.push({lv:"warn",txt:"동일 법인 기준 "+maxTerm+"기째 — 외부추천이사 연임·재추천은 1회만 가능(내부규정) 확인 필요"}); bump("warn"); }
@@ -727,7 +725,7 @@ function filteredPool(){
   var q = (poolQ||"").toLowerCase();
   return DB.candidates.filter(function(c){
     if(c.archived) return false;
-    if(ROLE==="viewer" && (c.status!=="available" || !c.name)) return false;
+    if(ROLE==="viewer" && ((c.status!=="available" && c.status!=="active") || !c.name)) return false;
     if(poolFilter!=="all" && c.status!==poolFilter) return false;
     if(poolFieldFilter!=="all" && (c.field||"기타")!==poolFieldFilter) return false;
     if(q && (c.name+" "+(c.tel||"")+" "+(c.affiliation||"")).toLowerCase().indexOf(q)<0) return false;
@@ -1093,7 +1091,7 @@ function renderReport(){
 /* ════════════════════ 10-1. 전문위원 열람 화면 (열람 전용) ════════════════════ */
 function renderPoolViewer(){
   var q = (poolQ||"").toLowerCase();
-  var avail = DB.candidates.filter(function(c){ return c.status==="available" && c.name; });
+  var avail = DB.candidates.filter(function(c){ return (c.status==="available" || c.status==="active") && c.name; });
   var fieldsPresent = Array.from(new Set(avail.map(function(c){return c.field||"기타";}))).sort();
   var list = avail.filter(function(c){
     if(poolFieldFilter!=="all" && (c.field||"기타")!==poolFieldFilter) return false;
@@ -1107,7 +1105,7 @@ function renderPoolViewer(){
       "<td>"+esc(c.tel||"")+"</td></tr>";
   }).join("");
   return ''+
-  '<div class="set-note" style="margin-bottom:14px"><b>'+esc(MYNAME)+'</b> 님은 <b>열람 전용</b>으로 접속했습니다. 추천 가능한 후보자의 이름·소속·분야만 볼 수 있고 연락처는 일부만 표시됩니다. '+
+  '<div class="set-note" style="margin-bottom:14px"><b>'+esc(MYNAME)+'</b> 님은 <b>열람 전용</b>으로 접속했습니다. 추천 가능한 후보자와 현재 활동 중인 이사의 이름·소속·분야만 볼 수 있고 연락처는 일부만 표시됩니다. '+
   '열람과 출력 내역은 사람별로 기록되며, 명단은 심의 외 용도로 사용하거나 외부에 전달하지 마십시오. 연락처 등 추가 정보는 사무국에 문의하세요.</div>'+
   '<div class="toolbar"><input type="search" id="poolSearch" placeholder="🔍 이름 · 소속 검색" value="'+escAttr(poolQ)+'">'+
   '<select id="poolFieldSel"><option value="all"'+(poolFieldFilter==="all"?" selected":"")+'>분야 전체</option>'+fieldsPresent.map(function(f){return "<option value='"+escAttr(f)+"'"+(poolFieldFilter===f?" selected":"")+">"+esc(f)+"</option>";}).join("")+'</select>'+
