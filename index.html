@@ -713,6 +713,7 @@ function renderPool(){
   '<select id="poolFilterSel">'+CAND_FILTERS.map(function(f){return "<option value='"+f[0]+"'"+(poolFilter===f[0]?" selected":"")+">"+f[1]+"</option>";}).join("")+'</select>'+
   '<select id="poolFieldSel"><option value="all"'+(poolFieldFilter==="all"?" selected":"")+'>분야 전체</option>'+fieldsPresent.map(function(f){return "<option value='"+f+"'"+(poolFieldFilter===f?" selected":"")+">"+f+"</option>";}).join("")+'</select>'+
   '<button class="btn btn-line" style="margin-left:auto" onclick="openPoolExport()">🖨 출력 · 내려받기</button>'+
+  '<button class="btn btn-line" onclick="openCandImport()">📥 연락처·주소 일괄 반영</button>'+
   '<button class="btn btn-navy" onclick="openCandModal(null)">+ 후보자 등록</button></div>'+
   '<div class="card"><div class="card-body">'+
   '<table class="t"><thead><tr><th>이름 / 소속</th><th>분야</th><th>상태</th><th>현재 활동</th><th>연락처</th><th>추천 적합성</th><th>관리</th></tr></thead>'+
@@ -733,7 +734,7 @@ function filteredPool(){
   });
 }
 var EXPORT_COLS_ALL = [
-  ["field","분야",true],["aff","소속/직함",true],["status","상태",true],["tel","연락처",true],
+  ["field","분야",true],["aff","소속/직함",true],["status","상태",true],["tel","연락처",true],["email","이메일",false],["addr","주소",false],["hist","과거 추천이력",false],
   ["cfm","추천 의사 확인일",true],["act","현재 활동 법인",false],["fit","추천 적합성",false],["note","비고",true]
 ];
 function exportCols(){ return ROLE==="viewer" ? EXPORT_COLS_ALL.filter(function(c){ return ["field","aff","status","tel"].indexOf(c[0])>=0; }) : EXPORT_COLS_ALL; }
@@ -770,6 +771,9 @@ function buildPoolDoc(){
     if(k==="aff") return esc(c.affiliation||"");
     if(k==="status") return esc(CAND_STATUS[c.status]||c.status||"");
     if(k==="tel") return esc(c.tel||"");
+    if(k==="addr") return esc(c.addr||"");
+    if(k==="email") return esc(c.email||"");
+    if(k==="hist") return esc(c.pastHistory||"");
     if(k==="cfm") return esc(c.consentConfirmedDate||"");
     if(k==="note") return esc(c.note||"");
     if(k==="fit") return esc(candFitness(c).badge.txt);
@@ -832,9 +836,10 @@ function openCandDetail(id){
     var ico = r.lv==="ok"?"✅":r.lv==="warn"?"⚠️":"⛔"; return "<div class='row'><span class='ico'>"+ico+"</span><span class='txt'>"+esc(r.txt)+"</span></div>";
   }).join("");
   showModal(
-    '<h3>'+esc(c.name)+'</h3><div class="modal-sub">'+esc(c.field||"기타")+' · '+esc(c.affiliation||"")+' · '+esc(c.tel||"")+'</div>'+
+    '<h3>'+esc(c.name)+'</h3><div class="modal-sub">'+esc(c.field||"기타")+' · '+esc(c.affiliation||"")+(c.tel?' · '+esc(c.tel):'')+(c.email?'<br>'+esc(c.email):'')+(c.addr?'<br>'+esc(c.addr):'')+'</div>'+
     '<div style="margin-bottom:6px"><span class="badge '+fit.badge.cls+'">'+fit.badge.txt+'</span></div>'+
     '<div class="alert-list" style="margin-bottom:14px">'+reasonHtml+'</div>'+
+    (c.pastHistory?'<div style="margin-bottom:12px"><b style="font-size:13.5px">과거 추천이력</b><div style="margin-top:4px;font-size:13px">'+esc(c.pastHistory)+'</div></div>':'')+
     '<b style="font-size:13.5px">추천/선임 이력</b>'+
     '<table class="t" style="margin-top:6px"><thead><tr><th>법인</th><th>임기</th><th>상태</th></tr></thead>'+
     '<tbody>'+(histRows||'<tr><td colspan="3"><div class="empty">이력이 없습니다.</div></td></tr>')+'</tbody></table>'+
@@ -854,6 +859,9 @@ function openCandModal(id){
     '<label>상태<select id="f-cd-status">'+Object.keys(CAND_STATUS).map(function(k){return "<option value='"+k+"'"+(c&&c.status===k?" selected":"")+">"+CAND_STATUS[k]+"</option>";}).join("")+'</select></label>'+
     '<label>소속/직함<input id="f-cd-aff" value="'+escAttr(c?c.affiliation:"")+'"></label>'+
     '<label>연락처<input id="f-cd-tel" value="'+escAttr(c?c.tel:"")+'"></label>'+
+    '<label>이메일<input id="f-cd-email" value="'+escAttr(c?(c.email||""):"")+'"></label>'+
+    '<label>주소<input id="f-cd-addr" value="'+escAttr(c?(c.addr||""):"")+'"></label>'+
+    '<label>과거 추천이력 (예: 에덴재단 외부추천 2018.10)<input id="f-cd-hist" value="'+escAttr(c?(c.pastHistory||""):"")+'"></label>'+
     '<label>추천 의사 최종 확인일<input type="date" id="f-cd-cfm" value="'+escAttr(c?c.consentConfirmedDate:"")+'"></label>'+
     '<label>비고<input id="f-cd-note" value="'+escAttr(c?c.note:"")+'"></label>'+
     '</div>'+
@@ -864,11 +872,84 @@ async function saveCand(id){
   var name = document.getElementById("f-cd-name").value.trim();
   if(!name){ toast("이름을 입력하세요."); return; }
   var obj = { name:name, status:document.getElementById("f-cd-status").value, field:document.getElementById("f-cd-field").value,
-    affiliation:document.getElementById("f-cd-aff").value.trim(), tel:document.getElementById("f-cd-tel").value.trim(),
+    affiliation:document.getElementById("f-cd-aff").value.trim(), tel:document.getElementById("f-cd-tel").value.trim(), addr:document.getElementById("f-cd-addr").value.trim(), email:document.getElementById("f-cd-email").value.trim(), pastHistory:document.getElementById("f-cd-hist").value.trim(),
     consentConfirmedDate:document.getElementById("f-cd-cfm").value, note:document.getElementById("f-cd-note").value.trim() };
   if(id){ Object.assign(candById(id),obj); pushLog("후보자 수정", name); }
   else{ obj.id=uid(); obj.archived=false; DB.candidates.push(obj); pushLog("후보자 등록", name); }
   await saveDB(); closeModal(); render(); toast("저장되었습니다.");
+}
+
+/* ── 후보자 연락처·주소 일괄 반영 (CSV) ── */
+function parseCSV(text){
+  text = String(text||"").replace(/^﻿/,"");
+  var rows=[], row=[], cur="", q=false;
+  for(var i=0;i<text.length;i++){
+    var ch=text.charAt(i);
+    if(q){
+      if(ch==='"'){ if(text.charAt(i+1)==='"'){ cur+='"'; i++; } else q=false; } else cur+=ch;
+    } else if(ch==='"') q=true;
+    else if(ch===","){ row.push(cur); cur=""; }
+    else if(ch==="\n"||ch==="\r"){ if(ch==="\r"&&text.charAt(i+1)==="\n") i++; row.push(cur); cur=""; if(row.some(function(x){return x!=="";})) rows.push(row); row=[]; }
+    else cur+=ch;
+  }
+  row.push(cur); if(row.some(function(x){return x!=="";})) rows.push(row);
+  return rows;
+}
+var __impPlan = null;
+function openCandImport(){
+  __impPlan = null;
+  showModal('<h3>연락처·주소 일괄 반영</h3><div class="modal-sub">CSV 파일(식별번호, 성명, 소속·직위, 연락처, 이메일, 주소, 과거 추천이력)을 선택하면 같은 사람을 찾아 소속·연락처·주소를 채웁니다. 파일에 값이 있는 칸만 바꾸고, 과거 추천이력은 비어 있을 때만 채웁니다. 반영하기 전에 결과를 먼저 보여드립니다.</div>'+
+    '<div class="form-grid full"><label>CSV 파일<input type="file" id="imp-file" accept=".csv,text/csv"></label></div>'+
+    '<div id="imp-result" style="margin-top:12px;font-size:13px"></div>'+
+    '<div class="modal-actions"><button class="btn btn-line" onclick="closeModal()">닫기</button><button class="btn btn-navy" id="imp-apply" disabled onclick="applyCandImport()">반영하기</button></div>');
+  document.getElementById("imp-file").addEventListener("change", function(ev){
+    var f = ev.target.files && ev.target.files[0]; if(!f) return;
+    var rd = new FileReader();
+    rd.onload = function(){ planCandImport(parseCSV(rd.result)); };
+    rd.readAsText(f, "UTF-8");
+  });
+}
+function planCandImport(rows){
+  var box = document.getElementById("imp-result"), btn = document.getElementById("imp-apply");
+  if(!rows.length){ box.innerHTML = "<span style='color:#a33'>파일에서 내용을 읽지 못했습니다.</span>"; btn.disabled = true; return; }
+  var head = rows[0].map(function(x){return x.trim();});
+  var col = function(n){ return head.indexOf(n); };
+  var iId=col("식별번호"), iName=col("성명"), iAff=col("소속·직위"), iTel=col("연락처"), iAddr=col("주소"), iEmail=col("이메일"), iHist=col("과거 추천이력");
+  if(iName<0){ box.innerHTML = "<span style='color:#a33'>'성명' 열이 필요합니다.</span>"; btn.disabled = true; return; }
+  var plan=[], miss=[], amb=[];
+  rows.slice(1).forEach(function(r){
+    var name=(r[iName]||"").trim(); if(!name) return;
+    var cand = null, id = iId>=0 ? (r[iId]||"").trim() : "";
+    if(id) cand = DB.candidates.filter(function(c){return c.id===id && !c.archived;})[0] || null;
+    if(!cand){
+      var same = DB.candidates.filter(function(c){return c.name===name && !c.archived;});
+      if(same.length===1) cand = same[0]; else if(same.length>1){ amb.push(name); return; }
+    }
+    if(!cand){ miss.push(name); return; }
+    plan.push({cand:cand, aff:iAff>=0?(r[iAff]||"").trim():"", tel:iTel>=0?(r[iTel]||"").trim():"", addr:iAddr>=0?(r[iAddr]||"").trim():"", email:iEmail>=0?(r[iEmail]||"").trim():"", hist:iHist>=0?(r[iHist]||"").trim():""});
+  });
+  __impPlan = plan;
+  var chg = 0;
+  plan.forEach(function(p){ if((p.aff&&p.aff!==p.cand.affiliation)||(p.tel&&p.tel!==p.cand.tel)||(p.addr&&p.addr!==(p.cand.addr||""))||(p.email&&p.email!==(p.cand.email||""))||(p.hist&&!p.cand.pastHistory)) chg++; });
+  box.innerHTML = "찾은 사람 <b>"+plan.length+"명</b> 중 바뀌는 사람 <b>"+chg+"명</b>"+
+    (miss.length?"<br><span style='color:#a33'>시스템에서 찾지 못함 ("+miss.length+"): "+esc(miss.join(", "))+"</span>":"")+
+    (amb.length?"<br><span style='color:#a33'>동명이인이라 건너뜀 ("+amb.length+"): "+esc(amb.join(", "))+" — 식별번호가 필요합니다</span>":"");
+  btn.disabled = plan.length===0;
+}
+async function applyCandImport(){
+  if(!__impPlan || !__impPlan.length) return;
+  var n = 0;
+  __impPlan.forEach(function(p){
+    var c = p.cand, ch = false;
+    if(p.aff && p.aff!==c.affiliation){ c.affiliation = p.aff; ch = true; }
+    if(p.tel && p.tel!==c.tel){ c.tel = p.tel; ch = true; }
+    if(p.addr && p.addr!==(c.addr||"")){ c.addr = p.addr; ch = true; }
+    if(p.email && p.email!==(c.email||"")){ c.email = p.email; ch = true; }
+    if(p.hist && !c.pastHistory){ c.pastHistory = p.hist; ch = true; }
+    if(ch) n++;
+  });
+  await saveDB(); await pushLog("후보자 연락처·주소 일괄 반영", n+"명");
+  __impPlan = null; closeModal(); render(); toast(n+"명의 정보를 반영했습니다.");
 }
 async function archiveCand(id){
   var c = candById(id); if(!confirm("'"+c.name+"' 후보자를 보관 처리할까요?")) return;
