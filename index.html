@@ -173,9 +173,10 @@ table.t tbody tr:hover{background:#FAFBFD}
       <button class="sb-btn" data-view="guide"><span class="ico">📘</span><span class="txt"><b>이용안내</b><span>법령 · 절차 안내</span></span></button>
       <button class="sb-btn" data-view="report"><span class="ico">📊</span><span class="txt"><b>통계</b><span>현황 요약</span></span></button>
       <button class="sb-btn" data-view="log"><span class="ico">🕒</span><span class="txt"><b>활동 로그</b><span>변경 이력</span></span></button>
+      <button class="sb-btn" data-view="vlog"><span class="ico">👁</span><span class="txt"><b>열람 기록</b><span>전문위원 접속 이력</span></span></button>
       <button class="sb-btn" data-view="set"><span class="ico">⚙️</span><span class="txt"><b>설정</b><span>계정 · 기준값 · 백업</span></span></button>
     </div>
-    <div class="sb-foot">대구중구지역사회보장협의체 사무국<br>본 시스템 데이터는 공유 저장소에 보관됩니다.</div>
+    <div class="sb-foot" id="sb-foot">대구중구지역사회보장협의체 사무국<br>본 시스템 데이터는 공유 저장소에 보관됩니다.</div>
   </div>
   <main>
     <div class="topbar">
@@ -197,6 +198,8 @@ table.t tbody tr:hover{background:#FAFBFD}
 var KEY_DB   = "jgss_extdir_db";
 var KEY_SET  = "jgss_extdir_settings";
 var KEY_LOG  = "jgss_extdir_log";
+var KEY_VLOG = "jgss_extdir_viewlog";
+var ROLE = "admin", MYNAME = "";   // admin: 사무국 관리자 / viewer: 전문위원(열람 전용)
 
 var DB = null, SET = null, LOGS = [];
 var CUR_VIEW = "dash";
@@ -266,6 +269,15 @@ function normalizeDB(){
 /* 불러오기 실패 시 빈 데이터로 대체하지 않습니다(저장 시 기존 데이터를 덮어쓰는 사고 방지). 오류는 호출한 쪽에서 처리합니다. */
 async function loadAll(){
   setSync("불러오는 중...");
+  if(ROLE==="viewer"){   // 열람 계정은 후보자 목록만 받습니다(서버가 그 외는 거부)
+    var vv = await storage.getMany([KEY_DB, KEY_SET]);
+    DB = vv[KEY_DB] ? JSON.parse(vv[KEY_DB]) : emptyDB();
+    normalizeDB();
+    SET = vv[KEY_SET] ? Object.assign(defaultSET(), JSON.parse(vv[KEY_SET])) : defaultSET();
+    LOGS = [];
+    setSync("열람 전용 · 불러옴");
+    return;
+  }
   var v = await storage.getMany([KEY_DB, KEY_SET, KEY_LOG]);
   DB = v[KEY_DB] ? JSON.parse(v[KEY_DB]) : emptyDB();
   normalizeDB();
@@ -291,6 +303,13 @@ async function saveSET(){
   catch(e){ if(e && e.auth){ handleAuthLost(); } else setSync("설정 저장 실패"); }
 }
 async function pushLog(action, detail){
+  if(ROLE==="viewer"){   // 열람 계정의 출력 기록은 서버가 사람별로 남깁니다
+    if(action==="인력풀 명단 출력"){
+      var m = String(detail||"").match(/^(\d+)명/);
+      try{ await api({action:"viewEvent", token:TOKEN, ev:(String(detail).indexOf("한글")>=0?"doc":"print"), count:m?Number(m[1]):0}); }catch(e){}
+    }
+    return;
+  }
   LOGS.unshift({t:new Date().toISOString(), action:action, detail:detail||""});
   if(LOGS.length>300) LOGS = LOGS.slice(0,300);
   try{ await storage.set(KEY_LOG, JSON.stringify(LOGS)); }catch(e){ if(e && e.auth){ handleAuthLost(); } }
@@ -322,9 +341,11 @@ function apptEffectiveStatus(a){
 }
 
 /* ════════════════════ 4. 라우팅 ════════════════════ */
-var VIEW_TITLE = {dash:"종합대시보드", corp:"법인 및 현황 관리", pool:"추천후보자 관리", case:"추천절차 관리", guide:"이용안내", report:"통계", log:"활동 로그", set:"설정"};
+var VIEW_TITLE = {dash:"종합대시보드", corp:"법인 및 현황 관리", pool:"추천후보자 관리", case:"추천절차 관리", guide:"이용안내", report:"통계", log:"활동 로그", vlog:"열람 기록", set:"설정"};
 
+var VIEWER_VIEWS = ["dash","pool","case","guide","report"];   // 전문위원(열람)에게 열어 둔 화면
 function navTo(v){
+  if(ROLE==="viewer" && VIEWER_VIEWS.indexOf(v)<0) v = "dash";
   CUR_VIEW = v;
   document.getElementById("pageTitle").textContent = VIEW_TITLE[v] || "";
   document.querySelectorAll(".sb-btn").forEach(function(b){ b.classList.toggle("on", b.dataset.view===v); });
@@ -343,6 +364,7 @@ function render(){
   else if(CUR_VIEW==="guide") c.innerHTML = renderGuide();
   else if(CUR_VIEW==="report") c.innerHTML = renderReport();
   else if(CUR_VIEW==="log") c.innerHTML = renderLog();
+  else if(CUR_VIEW==="vlog") c.innerHTML = renderVlog();
   else if(CUR_VIEW==="set") c.innerHTML = renderSet();
   bindViewEvents();
 }
@@ -367,7 +389,7 @@ function renderDash(){
       "<td>"+esc(x.a.startDate)+" ~ "+esc(x.a.endDate)+"</td>"+
       "<td><span class='badge "+cls+"'>"+ddtxt+"</span></td>"+
       "<td>"+esc(x.a.note||"")+"</td>"+
-      "<td><button class='btn btn-line btn-sm' onclick=\"openCaseModal(null,'"+x.a.corpId+"','"+x.a.candidateId+"')\">재추천 시작</button></td></tr>";
+      (ROLE==="viewer" ? "" : "<td><button class='btn btn-line btn-sm' onclick=\"openCaseModal(null,'"+x.a.corpId+"','"+x.a.candidateId+"')\">재추천 시작</button></td>")+"</tr>";
   }).join("");
 
   var caseRows = openCases.slice(0,10).map(function(k){
@@ -387,12 +409,12 @@ function renderDash(){
   '<div class="card"><div class="card-head"><h3>임기 만료 스크리닝 — 재추천 확인 필요</h3><span class="chip wait">D-'+SET.screenDays+' 이내</span></div>'+
     '<div class="card-body">'+
     (over.length ? '<p style="font-size:12.5px;color:var(--red);margin-bottom:10px">사회복지사업법 제20조에 따라 결원 이사는 2개월 이내 보충이 원칙입니다. 기한이 지난 건이 '+over.length+'건 있습니다.</p>' : '')+
-    '<table class="t"><thead><tr><th>법인명</th><th>이사</th><th>임기</th><th>D-day</th><th>비고</th><th>관리</th></tr></thead>'+
+    '<table class="t"><thead><tr><th>법인명</th><th>이사</th><th>임기</th><th>D-day</th><th>비고</th>'+(ROLE==="viewer"?"":"<th>관리</th>")+'</tr></thead>'+
     '<tbody>'+(rows || '<tr><td colspan="6"><div class="empty">확인이 필요한 임기만료 건이 없습니다.</div></td></tr>')+'</tbody></table>'+
     '</div></div>'+
   '<div class="card"><div class="card-head"><h3>추천절차 진행 현황</h3></div><div class="card-body">'+
     '<table class="t"><thead><tr><th>법인명</th><th>건명</th><th>진행 단계</th><th>관리</th></tr></thead>'+
-    '<tbody>'+(caseRows || '<tr><td colspan="4"><div class="empty">진행 중인 추천절차가 없습니다.<br><button class="btn-navy btn" style="margin-top:8px" onclick="navTo(\'case\')">추천절차 관리로 이동</button></div></td></tr>')+'</tbody></table>'+
+    '<tbody>'+(caseRows || '<tr><td colspan="4"><div class="empty">진행 중인 추천절차가 없습니다.'+(ROLE==="viewer"?"":'<br><button class="btn-navy btn" style="margin-top:8px" onclick="navTo(\'case\')">추천절차 관리로 이동</button>')+'</div></td></tr>')+'</tbody></table>'+
     '</div></div>';
 }
 
@@ -668,6 +690,7 @@ function candFitness(cand){
 }
 
 function renderPool(){
+  if(ROLE==="viewer") return renderPoolViewer();
   var q = poolQ.toLowerCase();
   var fieldsPresent = Array.from(new Set(DB.candidates.filter(function(c){return !c.archived;}).map(function(c){return c.field||"기타";}))).sort();
   var list = DB.candidates.filter(function(c){
@@ -704,23 +727,25 @@ function filteredPool(){
   var q = (poolQ||"").toLowerCase();
   return DB.candidates.filter(function(c){
     if(c.archived) return false;
+    if(ROLE==="viewer" && (c.status!=="available" || !c.name)) return false;
     if(poolFilter!=="all" && c.status!==poolFilter) return false;
     if(poolFieldFilter!=="all" && (c.field||"기타")!==poolFieldFilter) return false;
     if(q && (c.name+" "+(c.tel||"")+" "+(c.affiliation||"")).toLowerCase().indexOf(q)<0) return false;
     return true;
   });
 }
-var EXPORT_COLS = [
+var EXPORT_COLS_ALL = [
   ["field","분야",true],["aff","소속/직함",true],["status","상태",true],["tel","연락처",true],
   ["cfm","추천 의사 확인일",true],["act","현재 활동 법인",false],["fit","추천 적합성",false],["note","비고",true]
 ];
+function exportCols(){ return ROLE==="viewer" ? EXPORT_COLS_ALL.filter(function(c){ return ["field","aff","status","tel"].indexOf(c[0])>=0; }) : EXPORT_COLS_ALL; }
 function openPoolExport(){
   var n = filteredPool().length;
   var filterTxt = [];
   if(poolFilter!=="all"){ var ff = CAND_FILTERS.filter(function(f){return f[0]===poolFilter;})[0]; filterTxt.push("상태: "+(ff?ff[1]:poolFilter)); }
   if(poolFieldFilter!=="all") filterTxt.push("분야: "+poolFieldFilter);
   if(poolQ) filterTxt.push("검색: "+poolQ);
-  var boxes = EXPORT_COLS.map(function(c){
+  var boxes = exportCols().map(function(c){
     return "<label style='display:inline-flex;align-items:center;gap:6px;margin:3px 14px 3px 0;font-weight:400;font-size:13px'><input type='checkbox' id='ex-"+c[0]+"' "+(c[2]?"checked":"")+"> "+c[1]+"</label>";
   }).join("");
   showModal(
@@ -739,9 +764,9 @@ function openPoolExport(){
 }
 function buildPoolDoc(){
   var list = filteredPool().sort(function(a,b){ return (a.name||"").localeCompare(b.name||"","ko"); });
-  var on = {}; EXPORT_COLS.forEach(function(c){ var el=document.getElementById("ex-"+c[0]); on[c[0]] = el ? el.checked : c[2]; });
+  var on = {}; exportCols().forEach(function(c){ var el=document.getElementById("ex-"+c[0]); on[c[0]] = el ? el.checked : c[2]; });
   var title = (document.getElementById("ex-title")||{}).value || "추천 후보자 인력풀 명단"; title = title.trim() || "추천 후보자 인력풀 명단";
-  var cols = EXPORT_COLS.filter(function(c){ return on[c[0]]; });
+  var cols = exportCols().filter(function(c){ return on[c[0]]; });
   function cell(c, k){
     if(k==="field") return esc(c.field||"기타");
     if(k==="aff") return esc(c.affiliation||"");
@@ -759,7 +784,7 @@ function buildPoolDoc(){
   var trs = list.map(function(c,i){
     return "<tr><td style='text-align:center'>"+(i+1)+"</td><td><b>"+esc(c.name)+"</b></td>"+cols.map(function(k){return "<td>"+cell(c,k[0])+"</td>";}).join("")+"</tr>";
   }).join("") || "<tr><td colspan='"+(cols.length+2)+"' style='text-align:center;padding:20px'>해당하는 후보자가 없습니다.</td></tr>";
-  var privacy = on.tel ? "<p style='margin-top:10px;font-size:10pt;color:#a33'>※ 이 문서에는 개인정보(연락처)가 포함되어 있습니다. 업무 외 용도로 사용하거나 외부에 유출하지 마십시오.</p>" : "";
+  var privacy = on.tel ? "<p style='margin-top:10px;font-size:10pt;color:#a33'>※ 이 문서에는 개인정보(연락처 일부 포함)가 들어 있습니다. 업무 외 용도로 사용하거나 외부에 유출하지 마십시오.</p>" : "";
   var html =
     "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>"+
     "<head><meta charset='utf-8'><title>"+esc(title)+"</title>"+
@@ -862,7 +887,7 @@ function renderCase(){
       "<td><button class='btn btn-line btn-sm' onclick=\"openCaseDetail('"+k.id+"')\">열기</button></td></tr>";
   }).join("");
   return ''+
-  '<div class="toolbar"><button class="btn btn-navy" style="margin-left:auto" onclick="openCaseModal(null)">+ 추천절차 시작</button></div>'+
+  (ROLE==="viewer" ? '<div class="set-note" style="margin-bottom:14px">열람 전용입니다. 추천절차의 진행 단계와 후보자 매칭 현황만 볼 수 있습니다.</div>' : '<div class="toolbar"><button class="btn btn-navy" style="margin-left:auto" onclick="openCaseModal(null)">+ 추천절차 시작</button></div>')+
   '<div class="card"><div class="card-body">'+
   '<table class="t"><thead><tr><th>법인</th><th>건명</th><th>진행 단계</th><th>추천 처리기한</th><th>관리</th></tr></thead>'+
   '<tbody>'+(rows || '<tr><td colspan="5"><div class="empty">등록된 추천절차가 없습니다.</div></td></tr>')+'</tbody></table>'+
@@ -906,8 +931,22 @@ var CASE_DATE_FIELDS = [
   ["committeeReviewDate","전문위원회 심의일"],["recommendationSentDate","추천 통보일"],
   ["boardAppointmentDate","이사회 선임일"],["resultReceivedDate","결과 통보 접수일"],["completedDate","최종 완료일"]
 ];
+function openCaseDetailViewer(k){
+  var corp = corpById(k.corpId);
+  var pills = STAGES.map(function(s,i){ return "<span class='stage-pill "+(i<k.stage?"done":i===k.stage?"cur":"")+"'>"+(i+1)+". "+s+"</span>"; }).join("");
+  var names = (k.candidateIds||[]).map(function(cid){ var c=candById(cid); return c && c.name ? "<span class='chip'>"+esc(c.name)+"</span> " : ""; }).join("");
+  var dates = CASE_DATE_FIELDS.map(function(f){ var v=(k.dates||{})[f[0]]; return "<tr><td>"+f[1]+"</td><td>"+(v?esc(v):"—")+"</td></tr>"; }).join("");
+  showModal(
+    '<h3>'+esc(k.title)+'</h3><div class="modal-sub">'+esc(corp?corp.name:"")+' · 사유: '+esc(k.reason||"")+' · 필요 인원 '+(k.requiredCount||1)+'명'+(k.recommendationDueDate?' · 추천 처리기한 '+esc(k.recommendationDueDate):'')+'</div>'+
+    '<div style="margin-bottom:12px"><b style="font-size:13px">진행 단계</b><div class="stage-track">'+pills+'</div></div>'+
+    '<div style="margin-bottom:12px"><b style="font-size:13px">추천 후보자 (3배수 매칭)</b><div style="margin-top:6px">'+(names||"<span style='font-size:12.5px;color:var(--sub)'>아직 선정된 후보자가 없습니다.</span>")+'</div></div>'+
+    '<b style="font-size:13px">단계별 일자</b><table class="t" style="margin-top:6px"><tbody>'+dates+'</tbody></table>'+
+    '<div class="modal-actions"><button class="btn btn-navy" onclick="closeModal()">닫기</button></div>'
+  );
+}
 function openCaseDetail(id){
   var k = caseById(id); if(!k) return;
+  if(ROLE==="viewer"){ openCaseDetailViewer(k); return; }
   var corp = corpById(k.corpId);
   var candChips = DB.candidates.filter(function(c){return !c.archived;}).map(function(c){
     var on = (k.candidateIds||[]).indexOf(c.id)>=0;
@@ -1030,7 +1069,8 @@ function renderReport(){
     return "<tr><td>"+GROUP_LABEL[k]+"</td><td>"+(byGroup[k]||0)+"개</td></tr>";
   }).join("");
   var candByStatus = {};
-  DB.candidates.filter(function(c){return !c.archived;}).forEach(function(c){ candByStatus[c.status]=(candByStatus[c.status]||0)+1; });
+  if(ROLE==="viewer" && DB.candStats){ candByStatus = DB.candStats; }
+  else DB.candidates.filter(function(c){return !c.archived;}).forEach(function(c){ candByStatus[c.status]=(candByStatus[c.status]||0)+1; });
   var candRows = Object.keys(CAND_STATUS).map(function(k){
     return "<tr><td>"+CAND_STATUS[k]+"</td><td>"+(candByStatus[k]||0)+"명</td></tr>";
   }).join("");
@@ -1047,6 +1087,215 @@ function renderReport(){
   '<div class="card"><div class="card-head"><h3>후보자 상태별 현황</h3></div><div class="card-body"><table class="t"><thead><tr><th>상태</th><th>인원</th></tr></thead><tbody>'+candRows+'</tbody></table></div></div>'+
   '<div class="card"><div class="card-head"><h3>후보자 분야별 현황 (인력풀)</h3></div><div class="card-body"><table class="t"><thead><tr><th>분야</th><th>인원</th></tr></thead><tbody>'+(fieldRows||'<tr><td colspan="2"><div class="empty">데이터가 없습니다.</div></td></tr>')+'</tbody></table></div></div>'+
   '<div class="card"><div class="card-head"><h3>추천절차 단계별 현황</h3></div><div class="card-body"><table class="t"><thead><tr><th>단계</th><th>건수</th></tr></thead><tbody>'+caseRows+'</tbody></table></div></div>';
+}
+
+
+/* ════════════════════ 10-1. 전문위원 열람 화면 (열람 전용) ════════════════════ */
+function renderPoolViewer(){
+  var q = (poolQ||"").toLowerCase();
+  var avail = DB.candidates.filter(function(c){ return c.status==="available" && c.name; });
+  var fieldsPresent = Array.from(new Set(avail.map(function(c){return c.field||"기타";}))).sort();
+  var list = avail.filter(function(c){
+    if(poolFieldFilter!=="all" && (c.field||"기타")!==poolFieldFilter) return false;
+    if(q && (c.name+" "+(c.affiliation||"")).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  }).sort(function(a,b){ return (a.name||"").localeCompare(b.name||"","ko"); });
+  var rows = list.map(function(c,i){
+    return "<tr><td>"+(i+1)+"</td><td><b>"+esc(c.name)+"</b><br><span style='color:var(--sub);font-size:12px'>"+esc(c.affiliation||"")+"</span></td>"+
+      "<td><span class='chip'>"+esc(c.field||"기타")+"</span></td>"+
+      "<td><span class='badge b-ok'>"+esc(CAND_STATUS[c.status]||c.status)+"</span></td>"+
+      "<td>"+esc(c.tel||"")+"</td></tr>";
+  }).join("");
+  return ''+
+  '<div class="set-note" style="margin-bottom:14px"><b>'+esc(MYNAME)+'</b> 님은 <b>열람 전용</b>으로 접속했습니다. 추천 가능한 후보자의 이름·소속·분야만 볼 수 있고 연락처는 일부만 표시됩니다. '+
+  '열람과 출력 내역은 사람별로 기록되며, 명단은 심의 외 용도로 사용하거나 외부에 전달하지 마십시오. 연락처 등 추가 정보는 사무국에 문의하세요.</div>'+
+  '<div class="toolbar"><input type="search" id="poolSearch" placeholder="🔍 이름 · 소속 검색" value="'+escAttr(poolQ)+'">'+
+  '<select id="poolFieldSel"><option value="all"'+(poolFieldFilter==="all"?" selected":"")+'>분야 전체</option>'+fieldsPresent.map(function(f){return "<option value='"+escAttr(f)+"'"+(poolFieldFilter===f?" selected":"")+">"+esc(f)+"</option>";}).join("")+'</select>'+
+  '<button class="btn btn-line" style="margin-left:auto" onclick="openPoolExport()">🖨 출력 · 내려받기</button></div>'+
+  '<div class="card"><div class="card-body">'+
+  '<table class="t"><thead><tr><th style="width:44px">번호</th><th>이름 / 소속</th><th>분야</th><th>상태</th><th>연락처(일부)</th></tr></thead>'+
+  '<tbody>'+(rows || '<tr><td colspan="5"><div class="empty">조건에 맞는 후보자가 없습니다.</div></td></tr>')+'</tbody></table>'+
+  '<div style="margin-top:10px;font-size:12px;color:var(--sub)">총 '+list.length+'명</div></div></div>';
+}
+
+/* ════════════════════ 10-2. 열람 기록 (관리자) ════════════════════ */
+var VLOGS = [], vlogWho = "all";
+var VEV = {login:"로그인", fail:"로그인 실패", view:"화면 열람", print:"인쇄 · PDF 출력", doc:"한글용 파일 받기", logout:"로그아웃"};
+function fmtDT(t){
+  var d = new Date(t);
+  return isNaN(d) ? String(t||"") : d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
+}
+function renderVlog(){
+  return '<div class="card"><div class="card-head"><h3>전문위원 열람 기록</h3><span style="font-size:12px;color:var(--sub)">최근 800건 보관 · 서버가 기록하며 열람 계정은 고치거나 지울 수 없습니다</span></div>'+
+    '<div class="card-body"><div id="vlogBox">불러오는 중...</div></div></div>';
+}
+async function loadVlog(){
+  var box = document.getElementById("vlogBox"); if(!box) return;
+  try{
+    var v = await storage.getMany([KEY_VLOG]);
+    VLOGS = v[KEY_VLOG] ? JSON.parse(v[KEY_VLOG]) : [];
+    paintVlog();
+  }catch(e){
+    if(e && e.auth){ handleAuthLost(); return; }
+    box.textContent = "불러오지 못했습니다. 잠시 후 다시 시도해주세요.";
+  }
+}
+function paintVlog(){
+  var box = document.getElementById("vlogBox"); if(!box) return;
+  var people = {}; VLOGS.forEach(function(r){ people[r.id] = r.n||r.id; });
+  var sel = '<select id="vlogWhoSel" onchange="vlogWho=this.value;paintVlog()" style="margin-bottom:12px;padding:8px 10px;border:1.4px solid var(--line);border-radius:8px"><option value="all">전체 인원</option>'+
+    Object.keys(people).map(function(k){ return "<option value='"+escAttr(k)+"'"+(vlogWho===k?" selected":"")+">"+esc(people[k])+" ("+esc(k)+")</option>"; }).join("")+'</select>';
+  var rows = VLOGS.filter(function(r){ return vlogWho==="all" || r.id===vlogWho; }).slice(0,300).map(function(r){
+    var x = r.ev==="print"||r.ev==="doc" ? (r.x?r.x+"명":"") : "";
+    return "<tr><td>"+esc(fmtDT(r.t))+"</td><td>"+esc(r.n||"")+"</td><td>"+esc(r.id)+"</td><td>"+esc(VEV[r.ev]||r.ev)+(x?" ("+esc(x)+")":"")+"</td></tr>";
+  }).join("");
+  box.innerHTML = sel+'<table class="t"><thead><tr><th>일시</th><th>이름</th><th>아이디</th><th>동작</th></tr></thead><tbody>'+
+    (rows||'<tr><td colspan="4"><div class="empty">기록이 없습니다.</div></td></tr>')+'</tbody></table>';
+}
+
+/* ════════════════════ 10-3. 전문위원 열람 계정 관리 (설정 화면) ════════════════════ */
+var VIEWERS = [], VIEWER_MAX = 30;
+var PW_CHARS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function genPw(){
+  var a = new Uint32Array(4); (window.crypto||{getRandomValues:function(x){ for(var i=0;i<x.length;i++) x[i]=Math.floor(Math.random()*4294967296); return x; }}).getRandomValues(a);
+  return Array.prototype.map.call(a, function(n){ return String(n%10); }).join("");
+}
+function genPwStrong(){
+  var a = new Uint32Array(10); (window.crypto||{getRandomValues:function(x){ for(var i=0;i<x.length;i++) x[i]=Math.floor(Math.random()*4294967296); return x; }}).getRandomValues(a);
+  return Array.prototype.map.call(a, function(n){ return PW_CHARS.charAt(n%PW_CHARS.length); }).join("");
+}
+function viewerCardHTML(){
+  return '<div class="card"><div class="card-head"><h3>전문위원 열람 계정</h3><span style="font-size:12px;color:var(--sub)">사람별 아이디 · 비밀번호</span></div><div class="card-body">'+
+    '<div class="set-note" style="margin-bottom:12px">전문위원은 <b>추천 가능 후보자의 이름·소속·분야·상태와 일부 가린 연락처</b>만 볼 수 있고, 수정·삭제·첨부파일·설정은 서버에서 막혀 있습니다. 로그인·열람·출력 내역은 [열람 기록]에 사람별로 남습니다. 비밀번호는 만든 직후 한 번만 확인할 수 있으니 본인에게 개별로 전달하세요.</div>'+
+    '<div id="viewerBox">불러오는 중...</div></div></div>';
+}
+async function loadViewers(){
+  var box = document.getElementById("viewerBox"); if(!box) return;
+  try{
+    var d = await api({action:"viewerList", token:TOKEN});
+    if(d && d.error==="auth"){ handleAuthLost(); return; }
+    if(!d || !d.ok) throw new Error("x");
+    VIEWERS = d.viewers||[]; VIEWER_MAX = d.max||30;
+    paintViewers();
+  }catch(e){ box.textContent = "불러오지 못했습니다. 서버 코드가 최신 버전으로 배포되었는지 확인하세요."; }
+}
+function paintViewers(){
+  var box = document.getElementById("viewerBox"); if(!box) return;
+  var rows = VIEWERS.map(function(v){
+    var q = "'"+escAttr(v.id)+"'";
+    return "<tr><td>"+esc(v.name)+"</td><td>"+esc(v.id)+"</td><td>"+(v.active?"<span class='badge b-ok'>사용 중</span>":"<span class='badge b-no'>중지</span>")+"</td>"+
+      "<td>"+(v.last?esc(fmtDT(v.last)):"—")+"</td>"+
+      "<td style='white-space:nowrap'><button class='btn btn-line btn-sm' onclick=\"openResetViewer("+q+")\">비밀번호 재설정</button> "+
+      "<button class='btn btn-line btn-sm' onclick=\"toggleViewer("+q+","+(v.active?"false":"true")+")\">"+(v.active?"사용 중지":"사용 재개")+"</button> "+
+      "<button class='btn btn-danger btn-sm' onclick=\"deleteViewer("+q+")\">삭제</button></td></tr>";
+  }).join("");
+  box.innerHTML =
+    '<table class="t"><thead><tr><th>이름</th><th>아이디</th><th>상태</th><th>최근 로그인</th><th>관리</th></tr></thead><tbody>'+
+    (rows||'<tr><td colspan="5"><div class="empty">등록된 열람 계정이 없습니다.</div></td></tr>')+'</tbody></table>'+
+    '<div style="margin:10px 0 4px;font-size:12px;color:var(--sub)">'+VIEWERS.length+' / '+VIEWER_MAX+'명</div>'+
+    '<div class="form-grid" style="margin-top:8px">'+
+    '<label>이름<input id="v-name" autocomplete="off"></label>'+
+    '<label>아이디 (영문·숫자 4자 이상)<input id="v-id" autocomplete="off"></label>'+
+    '<label>비밀번호 (4자 이상, 숫자 4자리 가능)<input id="v-pw" autocomplete="off"></label>'+
+    '<label>&nbsp;<button class="btn btn-line" type="button" onclick="document.getElementById(\'v-pw\').value=genPw()">무작위 4자리 번호 만들기</button></label>'+
+    '</div><div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-navy" onclick="addViewer()">열람 계정 추가</button>'+
+    '<button class="btn btn-line" onclick="openBulkViewers()">여러 명 한꺼번에 만들기</button></div>';
+}
+var VERR = {bad_id:"아이디는 영문·숫자·._- 4~30자로 입력하세요.", id_taken:"이미 쓰고 있는 아이디입니다.", too_many:"열람 계정 최대 인원을 넘었습니다.", bad_name:"이름을 입력하세요.", weak:"비밀번호는 4자 이상으로 입력하세요."};
+async function viewerCall(payload){
+  var d = await api(Object.assign({token:TOKEN}, payload));
+  if(d && d.error==="auth"){ handleAuthLost(); return null; }
+  return d;
+}
+async function addViewer(){
+  var name = document.getElementById("v-name").value.trim(), id = document.getElementById("v-id").value.trim(), pw = document.getElementById("v-pw").value;
+  if(!name){ toast("이름을 입력하세요."); return; }
+  if(!id){ toast("아이디를 입력하세요."); return; }
+  if(pw.length<4){ toast("비밀번호는 4자 이상으로 입력하세요."); return; }
+  try{
+    var d = await viewerCall({action:"viewerSave", id:id, name:name, pw:pw});
+    if(!d) return;
+    if(d.ok){
+      await pushLog("열람 계정 추가", name+" ("+id+")");
+      showModal('<h3>열람 계정을 만들었습니다</h3><div class="modal-sub">비밀번호는 지금만 확인할 수 있습니다. 본인에게 개별로 전달하세요.</div>'+
+        '<div class="set-note" style="font-size:14px"><b>'+esc(name)+'</b><br>아이디: <b>'+esc(id)+'</b><br>비밀번호: <b>'+esc(pw)+'</b></div>'+
+        '<div class="modal-actions"><button class="btn btn-navy" onclick="closeModal()">확인</button></div>');
+      loadViewers();
+    } else toast(VERR[d.error]||"만들지 못했습니다. 다시 시도해주세요.");
+  }catch(e){ toast("서버에 연결하지 못했습니다."); }
+}
+function openResetViewer(id){
+  var v = VIEWERS.filter(function(x){return x.id===id;})[0]; if(!v) return;
+  showModal('<h3>비밀번호 재설정</h3><div class="modal-sub">'+esc(v.name)+' ('+esc(v.id)+') · 재설정하면 이 분의 기존 로그인이 풀립니다.</div>'+
+    '<div class="form-grid full"><label>새 비밀번호 (4자 이상)<input id="v-newpw" autocomplete="off" value="'+escAttr(genPw())+'"></label></div>'+
+    '<div class="modal-actions"><button class="btn btn-line" onclick="closeModal()">취소</button><button class="btn btn-navy" onclick="doResetViewer(\''+escAttr(id)+'\')">재설정</button></div>');
+}
+async function doResetViewer(id){
+  var pw = document.getElementById("v-newpw").value;
+  if(pw.length<4){ toast("비밀번호는 4자 이상으로 입력하세요."); return; }
+  try{
+    var d = await viewerCall({action:"viewerSave", id:id, pw:pw});
+    if(d && d.ok){
+      await pushLog("열람 계정 비밀번호 재설정", id);
+      showModal('<h3>재설정했습니다</h3><div class="modal-sub">새 비밀번호는 지금만 확인할 수 있습니다. 본인에게 개별로 전달하세요.</div>'+
+        '<div class="set-note" style="font-size:14px">아이디: <b>'+esc(id)+'</b><br>비밀번호: <b>'+esc(pw)+'</b></div>'+
+        '<div class="modal-actions"><button class="btn btn-navy" onclick="closeModal()">확인</button></div>');
+      loadViewers();
+    } else if(d) toast(VERR[d.error]||"재설정하지 못했습니다.");
+  }catch(e){ toast("서버에 연결하지 못했습니다."); }
+}
+async function toggleViewer(id, active){
+  try{
+    var d = await viewerCall({action:"viewerSave", id:id, active:active});
+    if(d && d.ok){ await pushLog(active?"열람 계정 사용 재개":"열람 계정 사용 중지", id); loadViewers(); toast(active?"사용을 재개했습니다.":"사용을 중지했습니다. 이미 로그인한 사람도 바로 차단됩니다."); }
+    else if(d) toast("처리하지 못했습니다.");
+  }catch(e){ toast("서버에 연결하지 못했습니다."); }
+}
+async function deleteViewer(id){
+  if(!confirm("열람 계정 '"+id+"'을(를) 삭제할까요? 접속기록은 남습니다.")) return;
+  try{
+    var d = await viewerCall({action:"viewerDelete", id:id});
+    if(d && d.ok){ await pushLog("열람 계정 삭제", id); loadViewers(); toast("삭제했습니다."); }
+  }catch(e){ toast("서버에 연결하지 못했습니다."); }
+}
+function openBulkViewers(){
+  showModal('<h3>여러 명 한꺼번에 만들기</h3><div class="modal-sub">한 줄에 한 명씩 이름을 붙여넣으세요. 아이디(앞글자-번호, 예: recomend-1)와 4자리 비밀번호는 자동으로 만듭니다.</div>'+
+    '<div class="form-grid full"><label>아이디 앞글자 (영문)<input id="b-prefix" value="recomend"></label>'+
+    '<label>이름 목록<textarea id="b-names" rows="8" placeholder="한 줄에 한 명씩 입력"></textarea></label></div>'+
+    '<div class="modal-actions"><button class="btn btn-line" onclick="closeModal()">취소</button><button class="btn btn-navy" onclick="doBulkViewers()">만들기</button></div>');
+}
+async function doBulkViewers(){
+  var prefix = (document.getElementById("b-prefix").value||"").trim();
+  if(!/^[A-Za-z][A-Za-z0-9]{1,12}$/.test(prefix)){ toast("앞글자는 영문으로 시작하는 2~13자로 입력하세요."); return; }
+  var names = document.getElementById("b-names").value.split(/\r?\n/).map(function(x){return x.trim();}).filter(Boolean);
+  if(!names.length){ toast("이름을 입력하세요."); return; }
+  if(VIEWERS.length+names.length>VIEWER_MAX){ toast("최대 "+VIEWER_MAX+"명까지 만들 수 있습니다."); return; }
+  var used = {}; VIEWERS.forEach(function(v){ used[v.id]=1; });
+  var n = 0, results = [];
+  for(var i=0;i<names.length;i++){
+    var id; do{ n++; id = prefix+"-"+n; }while(used[id]);
+    used[id] = 1;
+    var pw = genPw(), ok = false, why = "";
+    try{
+      var d = await viewerCall({action:"viewerSave", id:id, name:names[i], pw:pw});
+      if(d && d.ok) ok = true; else why = (d && VERR[d.error]) || "실패";
+    }catch(e){ why = "연결 실패"; }
+    results.push({name:names[i], id:id, pw:pw, ok:ok, why:why});
+  }
+  await pushLog("열람 계정 일괄 추가", results.filter(function(r){return r.ok;}).length+"명");
+  window.__bulkResult = results;
+  var rows = results.map(function(r){ return "<tr><td>"+esc(r.name)+"</td><td>"+esc(r.id)+"</td><td>"+(r.ok?esc(r.pw):"<span style='color:#a33'>"+esc(r.why)+"</span>")+"</td></tr>"; }).join("");
+  showModal('<h3>만든 결과</h3><div class="modal-sub">비밀번호는 <b>지금만</b> 확인할 수 있습니다. 표를 인쇄하거나 파일로 받아 본인에게 개별로 전달한 뒤 파일은 지우세요.</div>'+
+    '<table class="t"><thead><tr><th>이름</th><th>아이디</th><th>비밀번호</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '<div class="modal-actions"><button class="btn btn-line" onclick="bulkCsv()">파일로 받기(.csv)</button><button class="btn btn-navy" onclick="closeModal()">확인</button></div>');
+  loadViewers();
+}
+function bulkCsv(){
+  var rs = (window.__bulkResult||[]).filter(function(r){return r.ok;});
+  var csv = "﻿이름,아이디,비밀번호\n"+rs.map(function(r){ return [r.name,r.id,r.pw].join(","); }).join("\n");
+  var blob = new Blob([csv], {type:"text/csv;charset=utf-8"}); var url = URL.createObjectURL(blob);
+  var a = document.createElement("a"); a.href = url; a.download = "열람계정_초기정보_전달후삭제.csv"; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(url); if(a.parentNode) a.parentNode.removeChild(a); }, 1500);
 }
 
 /* ════════════════════ 11. 활동 로그 ════════════════════ */
@@ -1087,6 +1336,7 @@ function renderSet(){
   '</div><div style="margin-top:12px"><button class="btn btn-navy" onclick="saveAuthForm()">계정 정보 변경</button></div>'+
   '<div class="set-note" style="margin-top:12px">공용 계정입니다. 변경하면 다른 사람의 로그인은 모두 풀리고 새 계정으로 다시 로그인해야 합니다. 주민번호 등 민감한 개인정보는 입력하지 마세요.</div>'+
   '</div></div>'+
+  viewerCardHTML()+
   '<div class="card"><div class="card-head"><h3>백업 · 복원</h3></div><div class="card-body">'+
   '<div class="set-note" style="margin-bottom:12px"><b>저장 위치 안내</b> — 모든 데이터는 구글시트(KV2 시트)에 저장되며 로그인한 사무국 구성원만 열람·입력할 수 있습니다. 동시에 같은 화면을 편집하면 나중에 저장한 내용이 우선하니, 입력 전 새로고침을 권장합니다. 만일을 대비해 주 1회 이상 백업 파일 다운로드를 권장합니다.</div>'+
   '<button class="btn btn-line" onclick="downloadBackup()">백업 파일 다운로드 (.json)</button> '+
@@ -1148,6 +1398,8 @@ function closeModal(){ document.getElementById("modalBg").classList.remove("on")
 document.getElementById("modalBg").addEventListener("click", function(e){ if(e.target.id==="modalBg") closeModal(); });
 
 function bindViewEvents(){
+  if(CUR_VIEW==="set" && ROLE==="admin") loadViewers();
+  if(CUR_VIEW==="vlog" && ROLE==="admin") loadVlog();
   var ts = document.getElementById("treeSearch");
   if(ts) ts.addEventListener("input", function(){ treeQ = ts.value; render(); setTimeout(function(){var el=document.getElementById("treeSearch"); if(el){el.focus(); el.setSelectionRange(el.value.length,el.value.length);} },0); });
   var ps = document.getElementById("poolSearch");
@@ -1162,9 +1414,25 @@ function bindViewEvents(){
 document.getElementById("li-btn").addEventListener("click", doLogin);
 document.getElementById("li-pw").addEventListener("keydown", function(e){ if(e.key==="Enter") doLogin(); });
 
+function applyRole(){
+  var v = ROLE==="viewer";
+  document.querySelectorAll(".sb-btn").forEach(function(b){ b.style.display = (v && VIEWER_VIEWS.indexOf(b.dataset.view)<0) ? "none" : ""; });
+  document.querySelectorAll(".sb-group").forEach(function(g){ g.style.display = ""; });
+  VIEW_TITLE.pool = v ? "추천후보자 (열람 전용)" : "추천후보자 관리";
+  VIEW_TITLE.case = v ? "추천절차 (열람 전용)" : "추천절차 관리";
+  var foot = document.getElementById("sb-foot");
+  if(foot) foot.innerHTML = v ? "대구중구지역사회보장협의체 전문위원회<br>열람 전용 · 열람 내역이 기록됩니다." : "대구중구지역사회보장협의체 사무국<br>본 시스템 데이터는 공유 저장소에 보관됩니다.";
+}
 async function enterApp(){
+  var w = await api({action:"whoami", token:TOKEN});
+  if(w && w.error==="auth") throw authErr();
+  if(!w || !w.ok) throw new Error("whoami");
+  ROLE = w.role==="viewer" ? "viewer" : "admin"; MYNAME = w.name || "";
+  poolFilter = "all"; poolFieldFilter = "all"; poolQ = "";
   await loadAll();
+  if(ROLE==="viewer") setSync("열람 전용 · "+MYNAME+" 님");
   loggedIn = true;
+  applyRole();
   document.getElementById("login-screen").style.display = "none";
   document.getElementById("app").style.display = "flex";
   navTo("dash");
