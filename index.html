@@ -3,6 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#151B2C">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="외부추천이사">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>외부추천이사 통합관리시스템 - 대구중구지역사회보장협의체</title>
 <style>
 :root{
@@ -135,6 +142,26 @@ table.t tbody tr:hover{background:#FAFBFD}
   .form-grid{grid-template-columns:1fr}
   .content{padding:16px}
 }
+
+/* 휴대폰: 왼쪽 메뉴를 위쪽 가로 탭으로 */
+@media (max-width:700px){
+  .sidebar{position:sticky;top:0;z-index:60;height:auto;overflow:visible}
+  .sb-head{padding:10px 14px 4px;border-bottom:0}
+  .sb-head .org{display:none}
+  .sb-head .title{font-size:14.5px;margin-top:0}
+  .sb-head .title br{display:none}
+  .sb-head .title em{margin-left:4px}
+  .sb-nav{display:flex;overflow-x:auto;padding:6px 8px 8px;gap:4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .sb-nav::-webkit-scrollbar{display:none}
+  .sb-group,.sb-foot{display:none}
+  .sb-btn{width:auto;flex:0 0 auto;padding:6px 10px 6px 7px;gap:7px;border-left:0;border-radius:9px}
+  .sb-btn.on{background:rgba(15,122,114,.45)}
+  .sb-btn .ico{width:26px;height:26px;font-size:14px;border-radius:7px}
+  .sb-btn .txt span{display:none}
+  .sb-btn .txt b{font-size:13px;white-space:nowrap}
+}
+.install-btn{display:block;width:100%;margin-top:10px;padding:11px;border-radius:8px;border:1.5px solid var(--accent)!important;color:var(--accent);font-weight:700;background:#fff}
+.install-btn[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -147,6 +174,7 @@ table.t tbody tr:hover{background:#FAFBFD}
     <input type="text" id="li-id" placeholder="아이디" autocomplete="username">
     <input type="password" id="li-pw" placeholder="비밀번호" autocomplete="current-password">
     <button class="login-btn" id="li-btn">로그인</button>
+    <button class="install-btn" id="installBtn" hidden>📲 휴대폰에 앱으로 설치</button>
     <div id="login-err">아이디 또는 비밀번호가 올바르지 않습니다.</div>
     <div class="login-note">
       · 아이디와 비밀번호는 사무국 담당자에게 문의하세요.<br>
@@ -224,8 +252,11 @@ function emptyDB(){ return {corporations:[], candidates:[], appointments:[], cas
 var API_URL = "https://script.google.com/macros/s/AKfycbzBWmOEM198gC9bMTtUHC6q5HtTW4OKGTi1XdquNcn4mQp50j62pxAsEJoBNn0jGy0-/exec";
 var TOKEN = null;
 
-function tokenStore(v){ try{ if(v) sessionStorage.setItem("jgss_tok", v); else sessionStorage.removeItem("jgss_tok"); }catch(e){} }
-function tokenLoad(){ try{ return sessionStorage.getItem("jgss_tok"); }catch(e){ return null; } }
+/* 휴대폰에 설치한 앱으로 열면 앱을 닫았다 열어도 로그인 유지(localStorage), 브라우저로 열면 창을 닫으면 로그아웃(sessionStorage) */
+var IS_APP = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+function tokStore(){ return IS_APP ? localStorage : sessionStorage; }
+function tokenStore(v){ try{ if(v) tokStore().setItem("jgss_tok", v); else { sessionStorage.removeItem("jgss_tok"); localStorage.removeItem("jgss_tok"); } }catch(e){} }
+function tokenLoad(){ try{ return tokStore().getItem("jgss_tok"); }catch(e){ return null; } }
 
 async function api(payload){
   var res = await fetch(API_URL, {
@@ -350,6 +381,11 @@ function navTo(v){
   document.getElementById("pageTitle").textContent = VIEW_TITLE[v] || "";
   document.querySelectorAll(".sb-btn").forEach(function(b){ b.classList.toggle("on", b.dataset.view===v); });
   render();
+  if(window.matchMedia("(max-width:700px)").matches){
+    var on = document.querySelector(".sb-btn.on");
+    if(on && on.scrollIntoView) on.scrollIntoView({block:"nearest", inline:"center"});
+    window.scrollTo(0,0);
+  }
 }
 document.getElementById("sb-nav").addEventListener("click", function(e){
   var b = e.target.closest(".sb-btn"); if(!b) return; navTo(b.dataset.view);
@@ -1551,6 +1587,23 @@ document.getElementById("logoutBtn").addEventListener("click", function(){
   TOKEN = t;
   try{ await enterApp(); }catch(e){ TOKEN = null; tokenStore(null); }
 })();
+
+/* 설치형 앱(PWA) */
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").catch(function(){}); });
+}
+var installEvt = null;
+window.addEventListener("beforeinstallprompt", function(e){
+  e.preventDefault(); installEvt = e;
+  var b = document.getElementById("installBtn"); if(b) b.hidden = false;
+});
+document.getElementById("installBtn").addEventListener("click", async function(){
+  if(!installEvt) return;
+  installEvt.prompt();
+  try{ await installEvt.userChoice; }catch(e){}
+  installEvt = null; this.hidden = true;
+});
+window.addEventListener("appinstalled", function(){ var b=document.getElementById("installBtn"); if(b) b.hidden = true; });
 </script>
 </body>
 </html>
