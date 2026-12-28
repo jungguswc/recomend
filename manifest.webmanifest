@@ -3,7 +3,7 @@
   "short_name": "외부추천이사",
   "description": "대구중구지역사회보장협의체 사회복지법인 외부(추천)이사 임기·추천절차 관리",
   "lang": "ko",
-  "id": "./",
+  "id": "/recomend/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
